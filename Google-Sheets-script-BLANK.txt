@@ -1,0 +1,198 @@
+/**
+ * Expenses sheet: builds your tracker and keeps it in step with the Expenses app.
+ * 1. Choose "setup" above and press Run (once).
+ * 2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
+ * 3. Copy the web app link into the app: Entries > Google Sheets.
+ * Anyone who has that link can read and change these entries, so keep it private.
+ */
+var TRACKER = 'Tracker', CHARTS = 'Charts', HEAD = 14, FIRST = 15, COLS = 10;
+var SLOTS = 5;
+var CATEGORIES = ['Food', 'Petrol', 'Shopping', 'Transportation', 'Entertainment', 'Grocery', 'Fruits', 'Milk', 'Snacks', 'Miscellaneous', 'Utilities', 'Mortgage / Rent', 'Knowledge', 'Investing'];
+var NAVY = '#173B67', PALE = '#F4F7FB', RUPEE = '"₹"#,##0.00';
+var START = [];
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Expenses').addItem('Set up this sheet', 'setup').addToUi();
+}
+
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getSheetByName(TRACKER)) throw new Error('This sheet is already set up. Nothing was changed.');
+  ss.setSpreadsheetLocale('en_IN');
+  ss.setSpreadsheetTimeZone('Asia/Kolkata');
+  var old = ss.getSheets(), t = ss.insertSheet(TRACKER, 0), c = ss.insertSheet(CHARTS, 1);
+  buildTracker_(t);
+  writeRows_(t, START);
+  SpreadsheetApp.flush();
+  buildCharts_(c);
+  // Remove only the blank first tab that Google adds to a new spreadsheet
+  if (old.length === 1 && old[0].getLastRow() === 0) ss.deleteSheet(old[0]);
+  ss.setActiveSheet(t);
+}
+
+function buildTracker_(t) {
+  t.getRange('A1:C1').setFormulas([['=IF(A6="","",A6&" balance")', '=IF(A7="","",A7&" balance")', '=IF(A8="","",A8&" balance")']]);
+  t.getRange('A2:C2').setFormulas([['=B6', '=B7', '=B8']]).setNumberFormat(RUPEE).setFontSize(14);
+  t.getRange('A1:C2').setBackground(NAVY).setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
+  t.getRange('A4').setValue('Accounts').setFontWeight('bold');
+  t.getRange('A5:F5').setValues([['Account', 'Current balance', 'Opening balance', 'Income', 'Expenses', 'Transfers (net)']]);
+  for (var r = 6; r < 6 + SLOTS; r++) {
+    var sum = function (type, col) { return 'SUMIFS(D$14:D,B$14:B,"' + type + '",' + col + '$14:' + col + ',A' + r + ')'; };
+    var wrap = function (f) { return '=IF(A' + r + '="","",' + f + ')'; };
+    t.getRange(r, 2).setFormula(wrap('C' + r + '+D' + r + '-E' + r + '+F' + r)).setFontWeight('bold');
+    t.getRange(r, 4, 1, 3).setFormulas([[wrap(sum('Income', 'F')), wrap(sum('Expense', 'F')), wrap(sum('Transfer', 'G') + '-' + sum('Transfer', 'F'))]]);
+  }
+  t.getRange('A6:A10').setNumberFormat('@');
+  t.getRange('A11').setValue('Total');
+  t.getRange('B11:F11').setFormulas([['=SUM(B6:B10)', '=SUM(C6:C10)', '=SUM(D6:D10)', '=SUM(E6:E10)', '=SUM(F6:F10)']]);
+  t.getRange('A11:F11').setFontWeight('bold').setBorder(true, null, null, null, null, null);
+  t.getRange('B6:F11').setNumberFormat(RUPEE);
+  t.getRange('A13').setValue('Transactions').setFontWeight('bold');
+  t.getRange(HEAD, 1, 1, COLS).setValues([['Date', 'Type', 'Name', 'Amount', 'Category', 'Account', 'Transfer to', 'Notes', 'Detail', 'ID']]);
+  [t.getRange('A5:F5'), t.getRange(HEAD, 1, 1, COLS)].forEach(function (r) { r.setBackground('#DCE6F2').setFontColor(NAVY).setFontWeight('bold'); });
+  format_(t);
+  [130, 150, 220, 130, 130, 130, 130, 260, 150].forEach(function (w, i) { t.setColumnWidth(i + 1, w); });
+  t.hideColumns(COLS);
+}
+
+/** Formats and dropdowns for every transaction row, including empty ones below. */
+function format_(t) {
+  var n = t.getMaxRows() - HEAD;
+  t.getRange(FIRST, 1, n, 1).setNumberFormat('dd mmm yyyy').setHorizontalAlignment('left');
+  t.getRange(FIRST, 2, n, 2).setNumberFormat('@');
+  t.getRange(FIRST, 4, n, 1).setNumberFormat(RUPEE);
+  t.getRange(FIRST, 5, n, 6).setNumberFormat('@');
+  t.getRange(FIRST, 8, n, 1).setWrap(true);
+  [[2, ['Expense', 'Income', 'Transfer']], [5, CATEGORIES]].forEach(function (d) {
+    t.getRange(FIRST, d[0], n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(d[1], true).setAllowInvalid(true).build());
+  });
+}
+
+function buildCharts_(c) {
+  c.setHiddenGridlines(true);
+  c.getRange('A1').setValue('Where your money goes').setFontSize(16).setFontWeight('bold').setFontColor(NAVY);
+  c.getRange('A2').setFormula('=IF(N(M5)=0,"No expenses yet","Biggest expense: "&L5&", ₹"&TEXT(M5,"#,##0.00")&" ("&TEXT(M5/SUM(M5:M40),"0%")&" of all expenses)")');
+  c.getRange('A2:H2').setBackground(NAVY).setFontColor('#FFFFFF').setFontWeight('bold').setFontSize(13);
+  c.getRange('L3').setValue('Data behind the charts').setFontWeight('bold');
+  c.getRange('L4:O4').setValues([['Category', 'Spent', 'Biggest', 'Others']]);
+  c.getRange('L5').setFormula("=IFERROR(QUERY(Tracker!A15:J,\"select E, sum(D) where B='Expense' group by E order by sum(D) desc limit 30 label E '', sum(D) ''\",0),)");
+  c.getRange('Q4:T4').setValues([['Date', 'Spent', 'Highest', 'Others']]);
+  c.getRange('Q5').setFormula("=IFERROR(SORT(QUERY(Tracker!A15:J,\"select A, sum(D) where B='Expense' and A is not null group by A order by A desc limit 7 label A '', sum(D) ''\",0),1,TRUE),)");
+  c.getRange('V4:Y4').setValues([['Name', 'Amount', 'Largest', 'Others']]);
+  c.getRange('V5').setFormula("=IFERROR(QUERY(Tracker!A15:J,\"select C, D where B='Expense' order by D desc limit 5 label C '', D ''\",0),)");
+  // The biggest bar sits in its own column, so it gets its own colour
+  split_(c, 5, 30, 'M', 14); split_(c, 5, 7, 'R', 19); split_(c, 5, 5, 'W', 24);
+  ['M5:O40', 'R5:T11', 'W5:Y9'].forEach(function (a) { c.getRange(a).setNumberFormat(RUPEE); });
+  c.getRange('Q5:Q11').setNumberFormat('dd mmm');
+  ['L4:O4', 'Q4:T4', 'V4:Y4'].forEach(function (a) { c.getRange(a).setBackground('#DCE6F2').setFontColor(NAVY).setFontWeight('bold'); });
+  chart_(c, Charts.ChartType.BAR, 'Expenses by category', 'L4:L34', 'N4:O34', 4);
+  chart_(c, Charts.ChartType.COLUMN, 'Expenses by day', 'Q4:Q11', 'S4:T11', 22);
+  chart_(c, Charts.ChartType.BAR, '5 largest expenses', 'V4:V9', 'X4:Y9', 40);
+}
+
+function split_(c, first, n, col, at) {
+  var rows = [];
+  for (var r = first; r < first + n; r++) {
+    var v = col + r, top = 'MAX(' + col + '$' + first + ':' + col + '$' + (first + n - 1) + ')';
+    rows.push(['=IF(N(' + v + ')=0,,IF(' + v + '=' + top + ',' + v + ',))', '=IF(N(' + v + ')=0,,IF(' + v + '=' + top + ',,' + v + '))']);
+  }
+  c.getRange(first, at, n, 2).setFormulas(rows);
+}
+
+function chart_(c, type, title, names, values, row) {
+  c.insertChart(c.newChart().setChartType(type).addRange(c.getRange(names)).addRange(c.getRange(values)).setNumHeaders(1)
+    .setPosition(row, 1, 0, 0).setOption('title', title).setOption('isStacked', true).setOption('legend', { position: 'none' })
+    .setOption('colors', [NAVY, '#AEBED1']).setOption('width', 640).setOption('height', 340).build());
+}
+
+function doGet() {
+  return ContentService.createTextOutput('Your expense sheet is connected. Paste this page\'s link into the Expenses app.');
+}
+
+function doPost(e) {
+  var out, lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+    out = sync_(JSON.parse(e.postData.contents));
+  } catch (err) {
+    out = { ok: false, error: 'Google Sheets: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function sync_(q) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), t = ss.getSheetByName(TRACKER);
+  if (!t) return { ok: false, error: 'Run setup in Apps Script first.' };
+  var rows = readRows_(t, ss.getSpreadsheetTimeZone()), at = {}, changed = rows.fresh, list = rows.list;
+  list.forEach(function (r, i) { if (r.id) at[r.id] = i; });
+  (q.up || []).forEach(function (x) {
+    if (!x || !/^[\w-]{1,60}$/.test(x.id) || !/^\d{4}-\d\d-\d\d$/.test(x.date) || ['Expense', 'Income', 'Transfer'].indexOf(x.type) < 0 || !(Number(x.amount) > 0)) return;
+    var r = clean_(x);
+    if (at[r.id] === undefined) { at[r.id] = list.length; list.push(r); } else list[at[r.id]] = r;
+    changed = true;
+  });
+  var gone = {};
+  (q.del || []).forEach(function (id) { if (at[id] !== undefined) { gone[id] = true; changed = true; } });
+  list = list.filter(function (r) { return !gone[r.id]; });
+  if (Array.isArray(q.accounts) && q.accounts.length) saveAccounts_(t, q.accounts, q.replace === true);
+  if (q.opening) {
+    t.getRange(6, 1, SLOTS, 1).getValues().forEach(function (n, i) { if (n[0] && typeof q.opening[n[0]] === 'number') t.getRange(6 + i, 3).setValue(q.opening[n[0]]); });
+  }
+  if (changed) { writeRows_(t, list); SpreadsheetApp.flush(); }
+  var opening = {}, names = accounts_(t);
+  names.forEach(function (a) { opening[a[0]] = a[1]; });
+  return { ok: true, entries: list.filter(function (r) { return !r.raw; }), opening: opening, accounts: names.map(function (a) { return a[0]; }) };
+}
+
+function clean_(x) {
+  var s = function (v, n) { return String(v === undefined || v === null ? '' : v).slice(0, n || 100); };
+  return { id: s(x.id), date: x.date, type: x.type, name: s(x.name, 200), amount: Math.round(Number(x.amount) * 100) / 100, category: s(x.category), account: s(x.account), to: s(x.to), notes: s(x.notes, 500), sub: s(x.sub) };
+}
+
+/** Account names and opening balances, kept in rows 6 to 10. */
+function accounts_(t) {
+  return t.getRange(6, 1, SLOTS, 3).getValues().filter(function (r) { return String(r[0]).trim() !== ''; }).map(function (r) { return [String(r[0]).trim(), typeof r[2] === 'number' ? r[2] : 0]; });
+}
+
+function saveAccounts_(t, wanted, replace) {
+  var now = accounts_(t), open = {}, names = [];
+  now.forEach(function (a) { open[a[0]] = a[1]; });
+  var add = function (n) { n = String(n).trim().slice(0, 24); if (n && !/^[=+\-@]/.test(n) && names.indexOf(n) < 0 && names.length < SLOTS) names.push(n); };
+  if (!replace) now.forEach(function (a) { add(a[0]); });
+  wanted.forEach(add);
+  for (var i = 0; i < SLOTS; i++) {
+    t.getRange(6 + i, 1).setValue(names[i] || '');
+    t.getRange(6 + i, 3).setValue(names[i] ? open[names[i]] || 0 : '');
+  }
+}
+
+/** Reads every transaction. Rows typed by hand get an ID; unfinished ones are kept exactly as they are. */
+function readRows_(t, zone) {
+  var n = t.getLastRow() - HEAD, fresh = false, seen = {};
+  if (n < 1) return { list: [], fresh: false };
+  var list = [];
+  t.getRange(FIRST, 1, n, COLS).getValues().forEach(function (v) {
+    if (v.slice(0, 9).every(function (c) { return c === ''; })) { if (v[9] !== '') fresh = true; return; }
+    var date = Object.prototype.toString.call(v[0]) === '[object Date]' ? Utilities.formatDate(v[0], zone, 'yyyy-MM-dd') : String(v[0]).trim();
+    if (!/^\d{4}-\d\d-\d\d$/.test(date) || ['Expense', 'Income', 'Transfer'].indexOf(v[1]) < 0 || !(Number(v[3]) > 0)) { var rid = String(v[9]); list.push({ id: seen[rid] ? '' : rid, date: '9999', raw: v }); if (rid) seen[rid] = true; return; }
+    var id = String(v[9]);
+    if (!id || seen[id]) { id = 'gs' + Utilities.getUuid().replace(/-/g, '').slice(0, 16); fresh = true; }
+    seen[id] = true;
+    var s = function (i) { return String(v[i]).trim(); };
+    list.push({ id: id, date: date, type: v[1], name: s(2) || s(4) || v[1], amount: Number(v[3]), category: s(4), account: s(5), to: s(6), notes: s(7), sub: s(8) });
+  });
+  return { list: list, fresh: fresh };
+}
+
+function writeRows_(t, list) {
+  // A leading space stops Google reading text such as "=abc" as a formula
+  var x = function (s) { return /^[=+\-@]/.test(s) ? ' ' + s : s; };
+  var before = Math.max(t.getLastRow() - HEAD, 0), zone = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  var rows = list.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) { return a.r.date < b.r.date ? -1 : a.r.date > b.r.date ? 1 : a.i - b.i; })
+    .map(function (o) { var r = o.r; return r.raw || [Utilities.parseDate(r.date, zone, 'yyyy-MM-dd'), r.type, x(r.name), r.amount, r.category, r.account, r.to, x(r.notes), x(r.sub), r.id]; });
+  if (t.getMaxRows() < HEAD + rows.length + 50) { t.insertRowsAfter(t.getMaxRows(), rows.length + 200); format_(t); }
+  if (rows.length) t.getRange(FIRST, 1, rows.length, COLS).setValues(rows);
+  if (before > rows.length) t.getRange(FIRST + rows.length, 1, before - rows.length, COLS).clearContent();
+}
